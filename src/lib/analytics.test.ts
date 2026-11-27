@@ -1,0 +1,15 @@
+import { describe, expect, it } from 'vitest';
+import { crossTab, infer, insights, quality, stats } from './analytics';
+import { normalize, readFile } from './importData';
+import * as XLSX from 'xlsx';
+describe('import and descriptive analytics',()=>{
+ it('calculates numeric statistics with missing values and sample deviation',()=>{const d=normalize([['Age'],[1],[2],[2],[3],[null,'x']]);const s=stats(d,d.columns[0]);expect(s.count).toBe(4);expect(s.missing).toBe(1);expect(s.numeric).toEqual({mean:2,median:2,min:1,max:3,range:2,stddev:Math.sqrt(2/3)});expect(s.modes).toEqual(['2']);});
+ it('preserves duplicate headers and incomplete rows',()=>{const d=normalize([['A','A'],['yes','x'],['no'],['','']]);expect(d.columns.map(c=>c.id)).toEqual(['column_0','column_1']);expect(d.rows).toEqual([['yes','x'],['no',null]]);expect(d.warnings.length).toBeGreaterThan(1);});
+ it('keeps identifiers out of numeric inference',()=>{expect(infer('Respondent ID',[100,101])).toBe('identifier');expect(infer('Code',['001','002'])).toBe('identifier');expect(infer('mixed',['3','unknown'])).toBe('categorical');expect(infer('Consent',['YES','no','True'])).toBe('boolean');});
+ it('orders Likert responses and calculates valid-response percentages',()=>{const d=normalize([['Agreement'],['Agree'],['Strongly disagree'],['Neutral'],['Agree'],[null,'x']]);const s=stats(d,d.columns[0]);expect(s.frequency.map(f=>f.name)).toEqual(['Strongly disagree','Neutral','Agree']);expect(s.frequency.at(-1)?.percent).toBe(50);expect(insights(d,[])[0]).toContain('50.0%');});
+ it('detects duplicate rows without removing them',()=>{const d=normalize([['A','B'],['x',1],['x',1],['z',null]]);expect(quality(d)).toEqual({duplicates:1,missing:1,total:6});expect(d.rows.length).toBe(3);});
+ it('cross-tabulates safely even for special object-property values',()=>{const d=normalize([['A','B'],['__proto__','constructor'],['__proto__','constructor'],['x','y']]);const t=crossTab(d,d.columns[0],d.columns[1]);expect(t.cells['__proto__']['constructor']).toBe(2);expect(t.total).toBe(3);});
+ it('rejects empty/header-only imports',()=>{expect(()=>normalize([])).toThrow();expect(()=>normalize([['A']])).toThrow();});
+ it('uses bounded bins without losing numeric counts',()=>{const d=normalize([['Value'],...Array.from({length:100},(_,i)=>[i])]);const s=stats(d,d.columns[0]);expect(s.chart.length).toBe(10);expect(s.chart.reduce((a,b)=>a+b.count,0)).toBe(100);});
+ it('imports CSV and multiple Excel worksheets',async()=>{const csv=await readFile(new File(['A,B\n"hello, world",2\nnext,3'],'test.csv'));expect(csv.load('CSV').rows[0]).toEqual(['hello, world','2']);const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['A'],[1]]),'First');XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet([['B'],[4]]),'Second');const bytes=XLSX.write(book,{bookType:'xlsx',type:'array'});const x=await readFile(new File([bytes],'test.xlsx'));expect(x.sheets).toEqual(['First','Second']);expect(x.load('Second').rows).toEqual([[4]]);});
+});
